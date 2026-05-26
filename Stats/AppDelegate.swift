@@ -57,6 +57,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     private var launchStart: Date?
     
     static func main() {
+        // Migrate legacy preferences from the old bundle identifier before any UserDefaults
+        // access. Status item rendering on macOS 26 (Tahoe) is broken for the original
+        // `eu.exelban.Stats` bundle id due to stuck system state that no user-space reset
+        // clears. Repo issue #3120 has the full diagnostic. We ship under a new bundle id
+        // (`eu.exelban.Stats2`) and migrate prefs once on first launch.
+        Self.migrateLegacyPreferencesIfNeeded()
+
         let launchStart = Date()
         let app = NSApplication.shared
         let delegate = AppDelegate()
@@ -64,10 +71,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         app.delegate = delegate
         app.run()
     }
+
+    private static func migrateLegacyPreferencesIfNeeded() {
+        let prefsDir = "\(NSHomeDirectory())/Library/Preferences"
+        let legacy = "\(prefsDir)/eu.exelban.Stats.plist"
+        let current = "\(prefsDir)/eu.exelban.Stats2.plist"
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: legacy), !fm.fileExists(atPath: current) else { return }
+        do {
+            try fm.copyItem(atPath: legacy, toPath: current)
+            CFPreferencesAppSynchronize("eu.exelban.Stats2" as CFString)
+            NSLog("[Stats] Migrated preferences from eu.exelban.Stats to eu.exelban.Stats2")
+        } catch {
+            NSLog("[Stats] Preferences migration failed: \(error)")
+        }
+    }
     
     func applicationDidFinishLaunching(_ aNotification: Notification) {
         let startingPoint = self.launchStart ?? Date()
-        
+
         self.parseArguments()
         self.parseVersion()
         SMCHelper.shared.checkForUpdate()
